@@ -1,0 +1,227 @@
+# Self-hosted Cissa Home stack (2 core containers + one-shot ML-DSA-65 database TLS init).
+# Public images: https://hub.docker.com/r/axailotl/cissa-selfhost
+#
+# Quickstart:
+#   curl -fsSL https://raw.githubusercontent.com/Cissa-ai/cissa-server-releases/main/install.sh | bash
+#
+# Manual usage (after generating cissa.env and directories via ./install.sh):
+#   docker compose --env-file cissa.env -f compose.yaml up -d
+
+x-home-logging: &home-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "6"
+    compress: "true"
+
+x-home-hardening: &home-hardening
+  user: "${CISSA_RUNTIME_UID:-10001}:${CISSA_RUNTIME_GID:-10001}"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  logging: *home-logging
+
+services:
+  database-tls:
+    <<: *home-hardening
+    image: ${CISSA_SERVER_IMAGE:-docker.io/axailotl/cissa-selfhost:server-latest}
+    pids_limit: 64
+    command:
+      - python
+      - /opt/cissa/server/deploy/database-tls/make_database_tls.py
+      - /opt/cissa/server/deploy/database-tls/settings.json
+      - /var/lib/cissa/database-tls
+      - /var/lib/cissa/state/database-tls
+    volumes:
+      - type: bind
+        source: ${CISSA_DATABASE_TLS_DIR:?Run install.sh to create cissa.env}
+        target: /var/lib/cissa/database-tls
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CISSA_STATE_DIR:?Run install.sh to create cissa.env}/database-tls
+        target: /var/lib/cissa/state/database-tls
+        bind:
+          create_host_path: false
+    network_mode: none
+    restart: "no"
+
+  postgres:
+    logging: *home-logging
+    image: ${CISSA_POSTGRES_IMAGE:-docker.io/axailotl/cissa-selfhost:postgres-latest}
+    # Copies the install-owned TLS key before the stock entrypoint drops to the postgres user.
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/opt/cissa-database-tls/postgres-tls.sh"]
+    restart: unless-stopped
+    shm_size: ${CISSA_POSTGRES_SHM_SIZE:-256mb}
+    cpus: ${CISSA_POSTGRES_CPUS:-2.0}
+    mem_limit: ${CISSA_POSTGRES_MEMORY:-2g}
+    memswap_limit: ${CISSA_POSTGRES_MEMORY:-2g}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${CISSA_POSTGRES_SHARED_BUFFERS:-256MB}
+      - -c
+      - effective_cache_size=${CISSA_POSTGRES_EFFECTIVE_CACHE_SIZE:-768MB}
+      - -c
+      - wal_compression=lz4
+      - -c
+      - checkpoint_timeout=${CISSA_POSTGRES_CHECKPOINT_TIMEOUT:-15min}
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - max_wal_size=${CISSA_POSTGRES_MAX_WAL_SIZE:-1GB}
+      - -c
+      - min_wal_size=${CISSA_POSTGRES_MIN_WAL_SIZE:-128MB}
+      - -c
+      - work_mem=${CISSA_POSTGRES_WORK_MEM:-8MB}
+      - -c
+      - maintenance_work_mem=${CISSA_POSTGRES_MAINTENANCE_WORK_MEM:-64MB}
+      - -c
+      - max_connections=${CISSA_POSTGRES_MAX_CONNECTIONS:-60}
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.max=10000
+      - -c
+      - pg_stat_statements.track=top
+      - -c
+      - track_io_timing=on
+      - -c
+      - track_wal_io_timing=on
+      - -c
+      - log_min_messages=warning
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_error_verbosity=terse
+      - -c
+      - "log_line_prefix=%m [%p] %e %u "
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      POSTGRES_DB: cissa
+      POSTGRES_USER: cissa
+      POSTGRES_PASSWORD: ${CISSA_POSTGRES_PASSWORD:?Run install.sh to create cissa.env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - type: bind
+        source: ${CISSA_DATABASE_TLS_DIR:?Run install.sh to create cissa.env}/server
+        target: /etc/cissa-database-tls
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      database-tls:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cissa -d cissa"]
+      start_period: 120s
+      start_interval: 2s
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    networks: [backend]
+
+  cissa:
+    <<: *home-hardening
+    image: ${CISSA_SERVER_IMAGE:-docker.io/axailotl/cissa-selfhost:server-latest}
+    command: ["cissa-server", "home"]
+    cpus: ${CISSA_SERVER_CPUS:-4.0}
+    mem_limit: ${CISSA_SERVER_MEMORY:-4g}
+    memswap_limit: ${CISSA_SERVER_MEMORY:-4g}
+    pids_limit: 512
+    ulimits:
+      nofile: {soft: 8192, hard: 8192}
+    tmpfs:
+      - /tmp:size=512m,mode=0700,uid=${CISSA_RUNTIME_UID:-10001},gid=${CISSA_RUNTIME_GID:-10001},noexec,nosuid,nodev
+    environment:
+      CISSA_HOME_CPUS: ${CISSA_SERVER_CPUS:-4.0}
+      CISSA_HOME_MEMORY: ${CISSA_SERVER_MEMORY:-4g}
+      CISSA_HOME_DATABASE_CONNECTION_LIMIT: ${CISSA_POSTGRES_MAX_CONNECTIONS:-60}
+      CISSA_DATABASE_MAINTENANCE_CONNECTIONS: "8"
+      CISSA_DATABASE_API_REPLICAS: "1"
+      CISSA_API_INGEST_REPLICAS: "0"
+      CISSA_API_INTERNAL_REPLICAS: "0"
+      CISSA_DATABASE_WORKER_REPLICAS: "1"
+      CISSA_DATABASE_WORKER_PROCESSING_REPLICAS: "0"
+      CISSA_DATABASE_WORKER_BACKGROUND_REPLICAS: "0"
+      CISSA_DATABASE_WORKER_TRANSFER_REPLICAS: "0"
+      CISSA_DATABASE_DISPATCHER_REPLICAS: "0"
+      CISSA_DATABASE_ROLLOUT_COPIES: "1"
+      CISSA_DATABASE_EXTERNAL_CONNECTIONS: "0"
+      CISSA_DATABASE_URL: postgresql://cissa:${CISSA_POSTGRES_PASSWORD:?Run install.sh to create cissa.env}@postgres:5432/cissa
+      CISSA_DATABASE_TRANSPORT_POLICY: ${CISSA_DATABASE_TRANSPORT_POLICY:-required}
+      CISSA_DATABASE_TRANSPORT_POLICY_FILE: ${CISSA_DATABASE_TRANSPORT_POLICY_FILE:-/var/lib/cissa/state/database-tls/policy.json}
+      CISSA_DEPLOYMENT_PROFILE: ${CISSA_DEPLOYMENT_PROFILE:-default}
+      CISSA_PROVIDER_NAMESPACE: ${CISSA_PROVIDER_NAMESPACE:-self-hosted}
+      CISSA_STATE_DIR: /var/lib/cissa/state
+      CISSA_OBJECT_STORE_DIR: /var/lib/cissa/objects
+      CISSA_TLS_DIR: /var/lib/cissa/tls
+      CISSA_EDGE_PROXY_DIR: /var/lib/cissa/edge-proxy
+      CISSA_ENCRYPTION: ${CISSA_ENCRYPTION:-on}
+      CISSA_ENCRYPTION_KEY_FILE: /var/lib/cissa/keys/envelope.key
+      CISSA_HTTP_TLS: ${CISSA_HTTP_TLS:-on}
+      CISSA_HOME_PORT: ${CISSA_HOME_PORT:-8443}
+      CISSA_HOME_INTERNAL_HOST: 127.0.0.1
+      CISSA_HOME_INTERNAL_PORT: "8001"
+      CISSA_HOME_WEB: ${CISSA_HOME_WEB:-on}
+      CISSA_HOME_ADMIN: ${CISSA_HOME_ADMIN:-on}
+      CISSA_HOME_ADMIN_HOST: 127.0.0.1
+      CISSA_HOME_ADMIN_PORT: "8002"
+      CISSA_HOME_CALLBACK_PORT: ${CISSA_HOME_CALLBACK_PORT:-18003}
+      CISSA_OPERATIONS_ORIGIN: ${CISSA_OPERATIONS_ORIGIN:-https://localhost:18001}
+      CISSA_PUBLIC_ORIGIN: ${CISSA_PUBLIC_ORIGIN:-https://localhost:18443}
+      CISSA_DEVICE_SERVER_ADDRESS: ${CISSA_DEVICE_SERVER_ADDRESS:-}
+      CISSA_DEVICE_CERTIFICATE_PIN: ${CISSA_DEVICE_CERTIFICATE_PIN:-}
+      CISSA_COST_RATES_FILE: /etc/cissa/cost-rates.json
+      CISSA_LOG_FORMAT: json
+      CISSA_CONTENT_DEBUG: ${CISSA_CONTENT_DEBUG:-off}
+      CISSA_CONTENT_DEBUG_LOCKED: ${CISSA_CONTENT_DEBUG_LOCKED:-0}
+      CISSA_LIVE_PREVIEW: ${CISSA_LIVE_PREVIEW:-false}
+      CISSA_STACK_NAME: ${CISSA_STACK_NAME:-cissa-home}
+      CISSA_AUDIO_EXECUTOR_CAPACITY: ${CISSA_AUDIO_EXECUTOR_CAPACITY:-1}
+      CISSA_TUNABLES_FILE: ${CISSA_TUNABLES_FILE:-/var/lib/cissa/state/tunables.toml}
+      TMPDIR: /tmp
+    volumes:
+      - ${CISSA_STATE_DIR:?Run install.sh to create cissa.env}:/var/lib/cissa/state
+      - ${CISSA_OBJECT_STORE_DIR:?Run install.sh to create cissa.env}:/var/lib/cissa/objects
+      - ${CISSA_ENCRYPTION_KEY_DIR:?Run install.sh to create cissa.env}:/var/lib/cissa/keys
+      - ${CISSA_TLS_DIR:?Run install.sh to create cissa.env}:/var/lib/cissa/tls
+      - ${CISSA_EDGE_PROXY_HOST_DIR:?Run install.sh to create cissa.env}:/var/lib/cissa/edge-proxy
+      - ${CISSA_EXECUTOR_BATCH_HOST_DIR:?Run install.sh to create cissa.env}:/var/lib/cissa/executor-credentials/batch
+    ports:
+      # Phone & device HTTPS API (TLS 1.3 + hybrid key exchange).
+      - ${CISSA_HTTP_BIND:-0.0.0.0}:${CISSA_HTTP_PORT:-18000}:${CISSA_HOME_PORT:-8443}
+      # Customer Web App (PWA, zero admin assets).
+      - ${CISSA_WEB_BIND:-0.0.0.0}:${CISSA_WEB_PORT:-18443}:8445
+      # Loopback OAuth callback listener for ChatGPT sign-in during setup.
+      - 127.0.0.1:${CISSA_HOME_CALLBACK_PORT:-18003}:8081
+      # Admin & Setup UI (strictly loopback by default).
+      - ${CISSA_ADMIN_BIND:-127.0.0.1}:${CISSA_ADMIN_HTTP_PORT:-18001}:8444
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "cissa-server", "home-health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 2s
+      retries: 5
+    networks:
+      backend: {}
+      edge:
+        gw_priority: 1
+
+volumes:
+  postgres-data:
+    name: ${CISSA_STACK_NAME:-cissa-home}_postgres-data
+
+networks:
+  backend:
+    internal: true
+  edge:
