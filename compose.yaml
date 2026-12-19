@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Self-hosted Cissa Home stack (2 core containers + one-shot ML-DSA-65 database TLS init).
 # Public images: https://hub.docker.com/r/axailotl/cissa-selfhost
 #

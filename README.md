@@ -98,3 +98,9 @@ Your install stores all durable state in:
 - `~/cissa-home/objects/` — Encrypted audio objects.
 - `~/cissa-home/state/` — Stack metadata, TLS trust policy, and tunables.
 - Docker volume `cissa-home_postgres-data` — PostgreSQL database.
+
+## Software license
+
+Cissa licenses its software under the [Apache License 2.0](LICENSE), including
+the Cissa Home installer, Compose configuration, server and workers. Third-party
+software and models retain their own licenses.
