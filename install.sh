@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Standalone installer and lifecycle helper for self-hosted Cissa Home.
 # Pulls pre-built public images from docker.io/axailotl/cissa-selfhost.
 #
