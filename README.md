@@ -54,12 +54,12 @@ CISSA_HOME_DIR="$HOME/cissa-home" \
 
 ## Public Docker Images
 
-All public self-hosted images live on Docker Hub at **[`axailotl/cissa-selfhost`](https://hub.docker.com/r/axailotl/cissa-selfhost)**:
+Docker selects the matching Cissa Home server and PostgreSQL images for x86-64 or ARM64. See the [latest release](https://github.com/Cissa-ai/cissa-server-releases/releases/latest) for versioned tags and image digests, or browse [all tags on Docker Hub](https://hub.docker.com/r/axailotl/cissa-selfhost/tags).
 
 | Image | Role | Hardware |
 | --- | --- | --- |
-| `docker.io/axailotl/cissa-selfhost:server-latest` | Cissa Home all-in-one server (API, worker, audio kernel, Admin UI, Customer Web PWA, TLS 1.3 edge proxy) | CPU (`linux/amd64`) |
-| `docker.io/axailotl/cissa-selfhost:postgres-latest` | Hardened PostgreSQL 18 + `pgvector` with ML-DSA-65 TLS entrypoint | CPU (`linux/amd64`) |
+| `docker.io/axailotl/cissa-selfhost:server-latest` | Cissa Home all-in-one server (API, worker, audio kernel, Admin UI, Customer Web PWA, TLS 1.3 edge proxy) | CPU (`linux/amd64`, `linux/arm64`) |
+| `docker.io/axailotl/cissa-selfhost:postgres-latest` | Hardened PostgreSQL 18 + `pgvector` with ML-DSA-65 TLS entrypoint | CPU (`linux/amd64`, `linux/arm64`) |
 | `docker.io/axailotl/cissa-selfhost:parakeet-ada` | Optional Parakeet TDT GPU ASR worker (NVIDIA CUDA) | NVIDIA Ada / Ampere / Hopper GPU |
 | `docker.io/axailotl/cissa-selfhost:parakeet-blackwell` | Optional Parakeet TDT GPU ASR worker (NVIDIA CUDA) | NVIDIA Blackwell GPU |
 | `docker.io/axailotl/cissa-selfhost:qwen-ada` | Optional Qwen3-ASR GPU worker (NVIDIA CUDA + vLLM) | NVIDIA Ada / Ampere / Hopper GPU |
