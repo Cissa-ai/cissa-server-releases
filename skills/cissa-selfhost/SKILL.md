@@ -1,70 +1,49 @@
 ---
 name: cissa-selfhost
-description: Install, verify, configure, upgrade, or troubleshoot a self-hosted Cissa Home server using the public Docker images at docker.io/axailotl/cissa-selfhost. Use when the user asks to set up Cissa Home, deploy self-hosted Cissa, create or reset a Cissa admin login, or debug a local Cissa Home Docker stack.
+description: Install and verify Cissa Home from its public release, or help the owner maintain an existing installation.
 ---
 
-# Cissa Home Self-Hosted Setup Skill
+# Set up Cissa Home
 
-Follow this procedure to deploy or manage a self-hosted **Cissa Home** server from the public release images (`docker.io/axailotl/cissa-selfhost`).
+Use the [setup guide](https://github.com/Cissa-ai/cissa-server-releases/blob/main/setup.md) for remote access, model choices, backups and troubleshooting. The owner enters credentials in their own browser or terminal.
 
-## Core Images
+## Check first
 
-- `docker.io/axailotl/cissa-selfhost:server-latest` — Cissa Home server (API, worker, audio kernel, Admin UI, Customer Web PWA, TLS 1.3 edge proxy).
-- `docker.io/axailotl/cissa-selfhost:postgres-latest` — Hardened PostgreSQL 18 + `pgvector` with ML-DSA-65 TLS entrypoint.
-- Optional NVIDIA GPU ASR workers: `parakeet-ada`, `parakeet-blackwell`, `qwen-ada`, `qwen-blackwell`.
+1. Confirm Linux or macOS, x86-64 or ARM64, at least 4 GB of RAM, Bash, curl, OpenSSL or Python 3, a running Docker daemon and Compose 2.33.1 or newer.
+2. Check for an existing installation at `${CISSA_HOME_DIR:-$HOME/cissa-home}` and for an existing stack or data volume named for `${CISSA_STACK_NAME:-cissa-home}`. Preserve existing data, settings, keys and volumes. Never reinstall to fix a missing key.
+3. Check port availability with `ss` or `lsof`. By default, Admin (18001) and the sign-in callback (18003) are local. The device API (18000) and web app (18443) listen on all interfaces. Keep them on a trusted network. On a remote server, forward the local ports over SSH. Keep Admin off the public internet.
 
-## Hard Safety Rules
-
-- **Never** print `cissa.env`, `CISSA_POSTGRES_PASSWORD`, `keys/envelope.key`, or API keys to stdout/chat.
-- **Never** delete or regenerate `keys/envelope.key` or `*_postgres-data` when existing data is present.
-- Keep Admin UI (`18001`) bound to `127.0.0.1` by default; on remote servers instruct the user to tunnel `18001` and `18003` over SSH.
-
-## Procedure
-
-### 1. Check Host Prerequisites
-
-Verify Docker, Docker Compose v2, free disk/RAM (4 GB+ recommended), and free ports (`18000`, `18001`, `18443`, `18003`):
-
-```bash
-docker --version && docker compose version && docker info >/dev/null
-ss -tlnp 2>/dev/null | grep -E ':(18000|18001|18443|18003)\b' || true
+```sh
+docker info >/dev/null
+docker compose version
 ```
 
-If any default port is occupied, pick free ports and pass them via `CISSA_HTTP_PORT`, `CISSA_ADMIN_HTTP_PORT`, `CISSA_WEB_PORT`, `CISSA_HOME_CALLBACK_PORT`.
+## Install once
 
-### 2. Run the Standalone Installer
+For a fresh installation, export any overrides first. Run the installer in a private terminal. Its output includes a one-time admin link. If your terminal transcripts are shared, hide the output and let the owner retrieve the link locally.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Cissa-ai/cissa-server-releases/main/install.sh | bash
 ```
 
-To customize the directory or stack name, export `CISSA_HOME_DIR` (default `$HOME/cissa-home`) and/or `CISSA_STACK_NAME` (default `cissa-home`) before invoking `bash`.
+Never paste setup links, device codes, passwords, API keys, logs or `cissa.env` into chat. Never reset the admin login or change providers without the owner’s request.
 
-### 3. Verify All Endpoints Before Replying
+## Verify
 
-```bash
-curl -kfsS "https://localhost:${CISSA_HTTP_PORT:-18000}/readyz"
-curl -kfsS "https://localhost:${CISSA_ADMIN_HTTP_PORT:-18001}/home-setup/api/status"
-curl -kfsS -o /dev/null -w '%{http_code}\n' "https://localhost:${CISSA_WEB_PORT:-18443}/"
+Use the saved install directory, stack name and ports. These commands assume the defaults. Inspect only health and status, keeping the setup link private.
+
+```sh
+cd "${CISSA_HOME_DIR:-$HOME/cissa-home}"
+docker compose --project-name "${CISSA_STACK_NAME:-cissa-home}" --env-file cissa.env -f compose.yaml ps
+for url in https://localhost:18000/readyz https://localhost:18001/home-setup/api/status https://localhost:18443/; do
+  curl --noproxy '*' -kfsS --max-time 10 --retry 5 --retry-all-errors --retry-delay 2 -o /dev/null -w '%{http_code}\n' "$url" || exit 1
+done
 ```
 
-All three must return HTTP `200`, and both `postgres` and `cissa` must show `healthy` in `~/cissa-home/install.sh status`.
+Expect healthy `postgres` and `cissa` services and three HTTP 200 results. The local checks allow a self-signed certificate and send no credentials. If a check fails, report the failing service and a redacted reason. Stop before changing or removing data.
 
-### 4. Complete First-Run Hand-Off
+## Hand over
 
-- **Browser setup (recommended):** Give the user the one-time setup URL printed by `~/cissa-home/install.sh setup-url`. In the browser they will create their Admin email/password, choose Transcription & Language providers (e.g. ElevenLabs + OpenRouter or ChatGPT), and pair their Web/Mobile device.
-- **Headless / CLI admin creation (if the user asks for an immediate login):**
-  ```bash
-  CISSA_ADMIN_EMAIL="<email>" CISSA_ADMIN_PASSWORD="<strong-password>" \
-    ~/cissa-home/install.sh set-admin-login
-  ```
-  Then direct them to `https://localhost:${CISSA_ADMIN_HTTP_PORT:-18001}/#/admin`.
-- Always provide the Customer Web App URL (`https://localhost:${CISSA_WEB_PORT:-18443}`) and remind them to back up `~/cissa-home/keys/envelope.key` offline.
+Ask the owner to open the printed link or run `~/cissa-home/install.sh setup-url` locally if setup is unclaimed. They create the admin login, choose transcription and language providers, review the optional decision model and connect a device. Explain which choices send audio or text off the server and which incur charges. Do not enroll them in a paid service.
 
-### 5. Day-2 Operations
-
-- **Upgrade:** `~/cissa-home/install.sh update`
-- **Status:** `~/cissa-home/install.sh status`
-- **Logs:** `~/cissa-home/install.sh logs`
-- **Reset admin password:** `~/cissa-home/install.sh set-admin-login`
-- **Stop / Start:** `~/cissa-home/install.sh stop` / `~/cissa-home/install.sh start`
+Give the owner the web app address and [backup instructions](https://github.com/Cissa-ai/cissa-server-releases/blob/main/setup.md#back-up-before-updating). Confirm a backup before updating a working installation.
