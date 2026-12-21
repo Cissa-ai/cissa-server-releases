@@ -209,7 +209,7 @@ services:
     healthcheck:
       test: ["CMD", "cissa-server", "home-health"]
       interval: 30s
-      timeout: 5s
+      timeout: 60s  # Includes CLI startup on slower ARM systems.
       start_period: 60s
       start_interval: 2s
       retries: 5
